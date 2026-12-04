@@ -87,10 +87,29 @@ function showLabToast(message) {
 }
 
 // ===== notif pas info turun masuk =====
-function notifyLabInfoTurun(mixerName) {
-  const spokenMixerName = formatSpokenMixer(mixerName);
-  speakAlert(`Campuran turun, ${spokenMixerName}`);
-  showLabToast(`⚠️ Campuran turun, ${mixerName}. Klik "Terima" kalau sudah sampai.`);
+let pendingTurunNames = [];
+let turunSpeakTimer = null;
+const TURUN_SPEAK_DELAY = 700;
+
+function queueTurunNotification(mixerName) {
+  if (!mixerName) return;
+  if (!pendingTurunNames.includes(mixerName)) pendingTurunNames.push(mixerName);
+  if (turunSpeakTimer) clearTimeout(turunSpeakTimer);
+  turunSpeakTimer = setTimeout(() => {
+    const names = pendingTurunNames.slice();
+    pendingTurunNames = [];
+    turunSpeakTimer = null;
+    notifyLabInfoTurun(names);
+  }, TURUN_SPEAK_DELAY);
+}
+
+function notifyLabInfoTurun(mixerNames) {
+  const names = Array.isArray(mixerNames) ? mixerNames : [mixerNames];
+  if (names.length === 0) return;
+
+  const spoken = names.map(formatSpokenMixer).join(' dan ');
+  speakAlert(`Campuran mixer ${spoken} turun`);
+  showLabToast(`⚠️ Campuran turun: ${names.join(', ')}. Klik "Terima" kalau sudah sampai.`);
 }
 
 // ===== render grid card =====
@@ -664,7 +683,7 @@ function subscribeAllMixers() {
       const prevInfoTurun = lastKnownInfoTurun[key];
 
       if (prevInfoTurun === false && newInfoTurun === true) {
-        notifyLabInfoTurun(mixerName);
+        queueTurunNotification(mixerName);
       }
 
       lastKnownInfoTurun[key] = newInfoTurun;
