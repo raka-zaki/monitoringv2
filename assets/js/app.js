@@ -24,7 +24,12 @@ function startClock() {
 
 // ===== role =====
 function getRole() {
-  return localStorage.getItem('deviceRole');
+  const role = localStorage.getItem('deviceRole');
+  if (role === 'qc') {
+    localStorage.removeItem('deviceRole');
+    return null;
+  }
+  return role;
 }
 
 function setRole(role) {
@@ -64,7 +69,7 @@ function showRoleOverlayIfNeeded() {
 function applyRoleUI() {
   const role = getRole();
   const badge = document.getElementById('roleBadge');
-  if (badge) badge.textContent = role === 'qc' ? 'Helper QC' : (role === 'operator' ? 'Operator' : '-');
+  if (badge) badge.textContent = role === 'operator' ? 'Operator' : '-';
 
   // ===== Reset Batch cuma buat Operator =====
   const resetBtn = document.getElementById('resetShiftBtn');
@@ -263,40 +268,29 @@ function updateActionButtonsState() {
   const role = getRole();
   if (role !== 'operator') return;
 
-  const canTuang = Array.from(selectedMixers).some((key) => {
-    const mixerName = key.split('-').slice(1).join('-');
-    if (!TUANG_MIKRO_MIXERS.includes(mixerName)) return false;
+  const setBtnState = (selector, valid) => {
+    const btn = document.querySelector(selector);
+    if (!btn) return;
+    if (valid) {
+      btn.disabled = false;
+      btn.style.opacity = '1';
+      btn.style.cursor = 'pointer';
+    } else {
+      btn.disabled = true;
+      btn.style.opacity = '0.4';
+      btn.style.cursor = 'not-allowed';
+    }
+  };
 
-    const result = validateBulkAction(key, mixerName, 'tuang-mikro');
-    return result.valid;
+  const hasValid = (actionType) => Array.from(selectedMixers).some((key) => {
+    const mixerName = key.split('-').slice(1).join('-');
+    return validateBulkAction(key, mixerName, actionType).valid;
   });
 
-  const tuangBtn = document.querySelector('.btn-action-tuang');
-  if (tuangBtn) {
-    if (selectedMixers.size === 0 || !canTuang) {
-      tuangBtn.disabled = true;
-      tuangBtn.style.opacity = '0.4';
-      tuangBtn.style.cursor = 'not-allowed';
-    } else {
-      tuangBtn.disabled = false;
-      tuangBtn.style.opacity = '1';
-      tuangBtn.style.cursor = 'pointer';
-    }
-  }
-
-  const dischargeBtn = document.querySelector('.btn-action-discharge');
-  if (dischargeBtn) {
-    const validDischarge = getValidDischargeMixers();
-    if (validDischarge.length === 0) {
-      dischargeBtn.disabled = true;
-      dischargeBtn.style.opacity = '0.4';
-      dischargeBtn.style.cursor = 'not-allowed';
-    } else {
-      dischargeBtn.disabled = false;
-      dischargeBtn.style.opacity = '1';
-      dischargeBtn.style.cursor = 'pointer';
-    }
-  }
+  setBtnState('.btn-action-tuang', selectedMixers.size > 0 && hasValid('tuang-mikro'));
+  setBtnState('.btn-action-sampling', selectedMixers.size > 0 && hasValid('sampling'));
+  setBtnState('.btn-action-info-turun', selectedMixers.size > 0 && hasValid('campuran-turun'));
+  setBtnState('.btn-action-discharge', getValidDischargeMixers().length > 0);
 }
 
 // ===== AUTO-DETECT DISCHARGE =====
@@ -369,13 +363,10 @@ function renderActionButtons(role) {
 
   if (role === 'operator') {
     container.innerHTML = `
-      <button type="button" class="btn-action btn-action-sampling" onclick="handleBulkAction('sampling')">Sampling</button>
       <button type="button" class="btn-action btn-action-tuang" onclick="handleBulkAction('tuang-mikro')">Tuang Mikro</button>
+      <button type="button" class="btn-action btn-action-sampling" onclick="handleBulkAction('sampling')">Sampling</button>
+      <button type="button" class="btn-action btn-info-turun-sent" onclick="handleBulkAction('campuran-turun')">Campuran Turun</button>
       <button type="button" class="btn-action btn-action-discharge" onclick="handleBulkAction('discharge')">Discharge</button>
-    `;
-  } else if (role === 'qc') {
-    container.innerHTML = `
-      <button type="button" class="btn-action btn-action-info-turun" onclick="handleBulkAction('info-turun')">Campuran Turun</button>
     `;
   }
 }
@@ -406,6 +397,14 @@ function handleBulkAction(actionType) {
     return;
   }
 
+  const labelMap = {
+    'tuang-mikro': 'tuang mikro',
+    'sampling': 'sampling',
+    'campuran-turun': 'campuran turun',
+  };
+
+  if (!labelMap[actionType]) return;
+
   if (selectedMixers.size === 0) {
     showOperatorToast('Pilih mixer dulu.');
     return;
@@ -428,14 +427,7 @@ function handleBulkAction(actionType) {
 
   if (valid.length === 0) {
     const firstReason = invalid.length > 0 ? invalid[0].reason : 'tidak valid';
-    const labelMap = {
-      'sampling': 'sampling',
-      'tuang-mikro': 'tuang mikro',
-      'discharge': 'discharge',
-      'info-turun': 'menurunkan campuran',
-    };
-    const label = labelMap[actionType] || actionType;
-    showOperatorToast(`❌ Tidak bisa ${label}: ${firstReason}`);
+    showOperatorToast(`❌ Tidak bisa ${labelMap[actionType]}: ${firstReason}`);
     return;
   }
 
@@ -447,27 +439,32 @@ function validateBulkAction(key, mixerName, actionType) {
   const batchLog = activeId ? batchLogCache[activeId] : null;
   const isTuangMixer = TUANG_MIKRO_MIXERS.includes(mixerName);
 
-  if (actionType === 'sampling') {
-    if (mixerStatus[key] === 'menunggu') return { valid: false, reason: 'lagi nunggu konfirmasi' };
-    const isResample = mixerNeedsResample[key] === true;
-
-    if (isTuangMixer && !isResample && !activeId) {
-      return { valid: false, reason: 'belum tuang mikro' };
-    }
-    if (batchLog && batchLog.jamSampling && !isResample) {
-      return { valid: false, reason: 'sudah sampling' };
-    }
+  if (actionType === 'tuang-mikro') {
+    if (!isTuangMixer) return { valid: false, reason: 'tidak butuh tuang mikro' };
+    if (activeId) return { valid: false, reason: 'masih ada batch jalan, discharge dulu' };
     return { valid: true };
   }
 
-  if (actionType === 'tuang-mikro') {
-    if (!isTuangMixer) return { valid: false, reason: 'tidak butuh tuang mikro' };
-    if (mixerStatus[key] === 'menunggu') return { valid: false, reason: 'lagi nunggu konfirmasi' };
+  if (actionType === 'sampling') {
+    const isResample = mixerNeedsResample[key] === true;
 
-    if (activeId) {
-      return { valid: false, reason: 'masih ada batch jalan, discharge dulu' };
+    if (isResample) {
+      if (!activeId || !batchLog) return { valid: false, reason: 'batch tidak ditemukan' };
+      return { valid: true };
     }
 
+    if (isTuangMixer && !activeId) return { valid: false, reason: 'belum tuang mikro' };
+    if (batchLog && batchLog.jamSampling) return { valid: false, reason: 'sudah sampling' };
+    return { valid: true };
+  }
+
+  if (actionType === 'campuran-turun') {
+    if (!activeId) return { valid: false, reason: 'belum ada batch' };
+    if (!batchLog || !batchLog.jamSampling) return { valid: false, reason: 'belum sampling' };
+    if (mixerNeedsResample[key]) return { valid: false, reason: 'sampling ulang belum selesai' };
+    if (mixerQcApproved[key]) return { valid: false, reason: 'sudah QC OK' };
+    if (mixerDiterimaLab[key]) return { valid: false, reason: 'sudah diterima lab' };
+    if (mixerInfoTurun[key]) return { valid: false, reason: 'sudah campuran turun' };
     return { valid: true };
   }
 
@@ -476,16 +473,7 @@ function validateBulkAction(key, mixerName, actionType) {
     if (!batchLog) return { valid: false, reason: 'batch tidak ditemukan' };
     if (isTuangMixer && !batchLog.jamTuangMikro) return { valid: false, reason: 'belum tuang mikro' };
     if (!batchLog.jamSampling) return { valid: false, reason: 'belum sampling' };
-    if (!mixerQcApproved[key]) return { valid: false, reason: 'belum QC OK' };
-    return { valid: true };
-  }
-
-  if (actionType === 'info-turun') {
-    if (!activeId) return { valid: false, reason: 'belum ada batch' };
-    if (!batchLog || !batchLog.jamSampling) return { valid: false, reason: 'belum sampling' };
-    if (mixerNeedsResample[key]) return { valid: false, reason: 'sampling ulang belum selesai' };
-    if (mixerQcApproved[key]) return { valid: false, reason: 'sudah QC OK' };
-    if (mixerDiterimaLab[key]) return { valid: false, reason: 'sudah diterima lab' };
+    if (!mixerQcApproved[key]) return { valid: false, reason: 'bubuk belum OK dari lab' };
     return { valid: true };
   }
 
@@ -493,38 +481,131 @@ function validateBulkAction(key, mixerName, actionType) {
 }
 
 function executeBulkAction(actionType, validItems) {
-  if (actionType === 'sampling' || actionType === 'tuang-mikro') {
-    const promises = validItems.map(({ key }) =>
-      mixerDocRef(key).set({
-        status: 'menunggu',
-        alertType: actionType,
-      }, { merge: true })
-    );
-
-    Promise.all(promises).then(() => {
-      const spokenNames = validItems.map((v) => formatSpokenMixer(v.mixerName));
-      const text = actionType === 'sampling' ? 'Sampling' : 'Tuang mikro';
-
-      if (getRole() === 'qc') {
-        startSpokenAlert(`${text}, ${joinNames(spokenNames)}`);
-      } else {
-        showOperatorToast(`✅ Sinyal ${text} terkirim. Menunggu konfirmasi Helper QC.`);
-      }
-      clearAllSelected();
-    }).catch((err) => {
-      console.error('Gagal bulk action:', err);
-      showOperatorToast(`❌ Gagal kirim sinyal. Coba lagi.`);
-    });
-    return;
-  }
-
   const now = new Date();
   const tanggal = formatTanggal(now);
   const jam = formatJam(now);
   const shift = getShift() || '-';
 
-  const promises = validItems.map(({ key, lineKey, mixerName }) => {
-    if (actionType === 'discharge') {
+  if (actionType === 'tuang-mikro') {
+    const promises = validItems.map(({ key, lineKey, mixerName }) => {
+      const currentBatch = mixerBatchNumber[key] || 1;
+      const newBatchRef = db.collection('batchLog').doc();
+
+      return newBatchRef.set({
+        line: lineKey,
+        mixerName,
+        batchNumber: currentBatch,
+        tanggal,
+        jamTuangMikro: jam,
+        jamSampling: null,
+        shift,
+        qcApproved: false,
+        needsResample: false,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      }).then(() => mixerDocRef(key).set({
+        status: 'idle',
+        activeBatchLogId: newBatchRef.id,
+        qcApproved: false,
+        needsResample: false,
+        infoTurunRequested: false,
+        diterimaLab: false,
+      }, { merge: true }));
+    });
+
+    Promise.all(promises).then(() => {
+      const spokenNames = validItems.map((v) => formatSpokenMixer(v.mixerName));
+      speakAlert(`Tuang mikro, ${joinNames(spokenNames)}`);
+      showOperatorToast(`✅ Tuang mikro untuk ${validItems.length} mixer tercatat.`);
+      clearAllSelected();
+    }).catch((err) => {
+      console.error('Gagal tuang mikro:', err);
+      showOperatorToast('❌ Gagal sebagian. Cek console.');
+    });
+    return;
+  }
+
+  if (actionType === 'sampling') {
+    const promises = validItems.map(({ key, lineKey, mixerName }) => {
+      const activeId = mixerActiveBatchLog[key];
+      const isResample = mixerNeedsResample[key] === true;
+
+      if (isResample && activeId) {
+        return db.collection('batchLog').doc(activeId).update({
+          jamSamplingUlang: firebase.firestore.FieldValue.arrayUnion(jam),
+        }).then(() => mixerDocRef(key).set({
+          status: 'idle',
+          needsResample: false,
+          infoTurunRequested: false,
+          diterimaLab: false,
+        }, { merge: true }));
+      }
+
+      if (activeId) {
+        return db.collection('batchLog').doc(activeId).update({
+          jamSampling: jam,
+        }).then(() => mixerDocRef(key).set({
+          status: 'idle',
+        }, { merge: true }));
+      }
+
+      const currentBatch = mixerBatchNumber[key] || 1;
+      const newBatchRef = db.collection('batchLog').doc();
+
+      return newBatchRef.set({
+        line: lineKey,
+        mixerName,
+        batchNumber: currentBatch,
+        tanggal,
+        jamTuangMikro: null,
+        jamSampling: jam,
+        shift,
+        qcApproved: false,
+        needsResample: false,
+        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      }).then(() => mixerDocRef(key).set({
+        status: 'idle',
+        activeBatchLogId: newBatchRef.id,
+        qcApproved: false,
+        needsResample: false,
+        infoTurunRequested: false,
+        diterimaLab: false,
+      }, { merge: true }));
+    });
+
+    Promise.all(promises).then(() => {
+      const spokenNames = validItems.map((v) => formatSpokenMixer(v.mixerName));
+      speakAlert(`Sampling, ${joinNames(spokenNames)}`);
+      showOperatorToast(`✅ Sampling untuk ${validItems.length} mixer tercatat.`);
+      clearAllSelected();
+    }).catch((err) => {
+      console.error('Gagal sampling:', err);
+      showOperatorToast('❌ Gagal sebagian. Cek console.');
+    });
+    return;
+  }
+
+  if (actionType === 'campuran-turun') {
+    const promises = validItems.map(({ key }) =>
+      mixerDocRef(key).set({
+        infoTurunRequested: true,
+        diterimaLab: false,
+      }, { merge: true })
+    );
+
+    Promise.all(promises).then(() => {
+      const spokenNames = validItems.map((v) => formatSpokenMixer(v.mixerName));
+      speakAlert(`Campuran turun, ${joinNames(spokenNames)}`);
+      showOperatorToast(`✅ Campuran turun untuk ${validItems.length} mixer terkirim.`);
+      clearAllSelected();
+    }).catch((err) => {
+      console.error('Gagal campuran turun:', err);
+      showOperatorToast('❌ Gagal sebagian. Cek console.');
+    });
+    return;
+  }
+
+  if (actionType === 'discharge') {
+    const promises = validItems.map(({ key }) => {
       const activeId = mixerActiveBatchLog[key];
       const batchLog = batchLogCache[activeId];
       if (!batchLog) return Promise.resolve();
@@ -545,210 +626,24 @@ function executeBulkAction(actionType, validItems) {
           diterimaLab: false,
         }, { merge: true });
       });
-    }
+    });
 
-    if (actionType === 'info-turun') {
-      return mixerDocRef(key).set({
-        infoTurunRequested: true,
-        diterimaLab: false,
-      }, { merge: true });
-    }
-
-    return Promise.resolve();
-  });
-
-  Promise.all(promises).then(() => {
-    const spokenNames = validItems.map((v) => formatSpokenMixer(v.mixerName));
-    const text = actionType === 'discharge' ? 'Discharge' : 'Campuran turun';
-
-    speakAlert(`${text}, ${joinNames(spokenNames)}`);
-    showOperatorToast(`✅ ${text} untuk ${validItems.length} mixer terkirim.`);
-    clearAllSelected();
-  }).catch((err) => {
-    console.error('Gagal bulk action:', err);
-    showOperatorToast(`❌ Gagal sebagian. Cek console.`);
-  });
-}
-
-// ===== ANTRIAN SINYAL QC =====
-const alertQueue = [];
-let currentAlert = null;
-let isProcessingNext = false;
-
-function enqueueAlert(lineKey, mixerName, alertType) {
-  const key = `${lineKey}-${mixerName}`;
-  if (alertQueue.some((a) => a.key === key)) return;
-  if (currentAlert && currentAlert.key === key) return;
-  alertQueue.push({ lineKey, mixerName, alertType, key });
-  if (!currentAlert) processNextAlert();
-}
-
-function processNextAlert() {
-  if (currentAlert) return;
-  if (alertQueue.length === 0) {
-    currentAlert = null;
-    return;
+    Promise.all(promises).then(() => {
+      const spokenNames = validItems.map((v) => formatSpokenMixer(v.mixerName));
+      speakAlert(`Discharge, ${joinNames(spokenNames)}`);
+      showOperatorToast(`✅ Discharge untuk ${validItems.length} mixer terkirim.`);
+      clearAllSelected();
+    }).catch((err) => {
+      console.error('Gagal discharge:', err);
+      showOperatorToast('❌ Gagal sebagian. Cek console.');
+    });
   }
-
-  currentAlert = alertQueue.shift();
-  const { lineKey, mixerName, alertType } = currentAlert;
-
-  const label = alertType === 'sampling' ? 'Sampling' : 'Tuang Mikro';
-  const spokenText = alertType === 'sampling'
-    ? `Sampling, ${formatSpokenMixer(mixerName)}`
-    : `Tuang mikro, ${formatSpokenMixer(mixerName)}`;
-
-  startSpokenAlert(spokenText);
-
-  const sisaAntrian = alertQueue.length;
-  const infoAntrian = sisaAntrian > 0 ? `\n\n(${sisaAntrian} penuangan lain masih menunggu di antrian.)` : '';
-
-  document.getElementById('actionModalTitle').textContent = `${label} — ${mixerName}`;
-  document.getElementById('actionModalBody').textContent =
-    `Sinyal "${label}" dari ${mixerName} (${LINES[lineKey].name}).${infoAntrian}`;
-
-  const confirmBtn = document.getElementById('actionModalConfirm');
-  confirmBtn.textContent = 'Oke, proses';
-
-  confirmBtn.onclick = () => {
-    stopSpokenAlert();
-    document.getElementById('actionModalBody').textContent =
-      `Sedang diproses untuk ${mixerName}. Klik "Selesai" jika sudah melakukan penuangan.`;
-    confirmBtn.textContent = 'Selesai';
-
-    confirmBtn.onclick = () => {
-      const now = new Date();
-      const tanggal = formatTanggal(now);
-      const jam = formatJam(now);
-      const key = `${lineKey}-${mixerName}`;
-      const isTuangMixer = TUANG_MIKRO_MIXERS.includes(mixerName);
-
-      if (alertType === 'tuang-mikro') {
-        const activeId = mixerActiveBatchLog[key];
-        const batchLog = activeId ? batchLogCache[activeId] : null;
-
-        if (activeId && batchLog) {
-          showOperatorToast(`⚠️ ${mixerName} masih ada batch jalan. Discharge dulu.`);
-          mixerDocRef(key).set({
-            status: 'idle',
-            alertType: firebase.firestore.FieldValue.delete(),
-          }, { merge: true });
-
-          currentAlert = null;
-          isProcessingNext = true;
-          bootstrap.Modal.getOrCreateInstance(document.getElementById('actionModal')).hide();
-          setTimeout(() => {
-            isProcessingNext = false;
-            processNextAlert();
-          }, 400);
-          return;
-        }
-
-        const currentBatch = mixerBatchNumber[key] || 1;
-        const newBatchRef = db.collection('batchLog').doc();
-
-        newBatchRef.set({
-          line: lineKey,
-          mixerName,
-          batchNumber: currentBatch,
-          tanggal,
-          jamTuangMikro: jam,
-          jamSampling: null,
-          shift: getShift() || '-',
-          qcApproved: false,
-          needsResample: false,
-          createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        }).then(() => {
-          return mixerDocRef(key).set({
-            status: 'idle',
-            activeBatchLogId: newBatchRef.id,
-            qcApproved: false,
-            needsResample: false,
-            infoTurunRequested: false,
-            diterimaLab: false,
-          }, { merge: true });
-        }).catch((err) => console.error('Gagal simpan tuang mikro:', err));
-
-      } else {
-        const activeId = mixerActiveBatchLog[key];
-        const isResample = mixerNeedsResample[key] === true;
-
-        if (isResample && activeId) {
-          db.collection('batchLog').doc(activeId).update({
-            jamSamplingUlang: firebase.firestore.FieldValue.arrayUnion(jam),
-          }).then(() => {
-            return mixerDocRef(key).set({
-              status: 'idle',
-              needsResample: false,
-              infoTurunRequested: false,
-              diterimaLab: false,
-            }, { merge: true });
-          }).catch((err) => console.error('Gagal update sampling ulang:', err));
-        } else if (isTuangMixer && activeId) {
-          db.collection('batchLog').doc(activeId).update({
-            jamSampling: jam,
-          }).then(() => {
-            return mixerDocRef(key).set({
-              status: 'idle',
-            }, { merge: true });
-          }).catch((err) => console.error('Gagal update sampling:', err));
-        } else if (!isTuangMixer && !activeId) {
-          const currentBatch = mixerBatchNumber[key] || 1;
-          const newBatchRef = db.collection('batchLog').doc();
-
-          newBatchRef.set({
-            line: lineKey,
-            mixerName,
-            batchNumber: currentBatch,
-            tanggal,
-            jamTuangMikro: null,
-            jamSampling: jam,
-            shift: getShift() || '-',
-            qcApproved: false,
-            needsResample: false,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-          }).then(() => {
-            return mixerDocRef(key).set({
-              status: 'idle',
-              activeBatchLogId: newBatchRef.id,
-              qcApproved: false,
-              needsResample: false,
-              infoTurunRequested: false,
-              diterimaLab: false,
-            }, { merge: true });
-          }).catch((err) => console.error('Gagal simpan sampling:', err));
-        }
-      }
-
-      currentAlert = null;
-      isProcessingNext = true;
-      bootstrap.Modal.getOrCreateInstance(document.getElementById('actionModal')).hide();
-
-      setTimeout(() => {
-        isProcessingNext = false;
-        processNextAlert();
-      }, 400);
-    };
-  };
-
-  bootstrap.Modal.getOrCreateInstance(document.getElementById('actionModal')).show();
 }
 
 // ===== SUBSCRIBE =====
-function notifyOperatorDone(mixerName, alertType) {
-  const label = alertType === 'sampling' ? 'Sampling' : 'Tuang mikro';
-  speakAlert(`${label} mixer ${formatSpokenMixer(mixerName)} sudah selesai.`);
-  showOperatorToast(`${label} ${mixerName} sudah selesai dikonfirmasi QC.`);
-}
-
 function notifyOperatorQcOk(mixerName) {
   speakAlert(`campuran ${formatSpokenMixer(mixerName)} sudah oke`);
   showOperatorToast(`✅ Campuran ${mixerName} sudah di-OK Lab QC.`);
-}
-
-function notifyHelperDiterimaLab(mixerName) {
-  speakAlert(`Campuran ${formatSpokenMixer(mixerName)} sudah diterima lab`);
-  showOperatorToast(`✅ Campuran ${mixerName} sudah diterima Lab QC.`);
 }
 
 function subscribeToLine(lineKey) {
@@ -777,33 +672,14 @@ function subscribeToLine(lineKey) {
       const key = change.doc.id;
       const data = change.doc.data();
       const mixerName = data.mixerName;
-      const newStatus = data.status || 'idle';
       const newQcApproved = data.qcApproved || false;
-      const newDiterimaLab = data.diterimaLab || false;
-
-      const prevStatus = mixerLastKnownStatus[key];
       const prevQcApproved = mixerLastKnownQcApproved[key];
-      const prevDiterimaLab = mixerLastKnownDiterimaLab[key];
-
-      if (prevStatus !== 'menunggu' && newStatus === 'menunggu' && data.alertType && getRole() === 'qc') {
-        enqueueAlert(lineKey, mixerName, data.alertType);
-      }
-
-      if (prevStatus === 'menunggu' && newStatus === 'idle' && getRole() === 'operator') {
-        notifyOperatorDone(mixerName, data.alertType);
-      }
 
       if (prevQcApproved === false && newQcApproved === true && getRole() === 'operator') {
         notifyOperatorQcOk(mixerName);
       }
 
-      if (prevDiterimaLab === false && newDiterimaLab === true && getRole() === 'qc') {
-        notifyHelperDiterimaLab(mixerName);
-      }
-
-      mixerLastKnownStatus[key] = newStatus;
       mixerLastKnownQcApproved[key] = newQcApproved;
-      mixerLastKnownDiterimaLab[key] = newDiterimaLab;
     });
   }, (err) => console.error('Gagal dengerin data mixer:', err));
 }
@@ -822,7 +698,7 @@ function getMixerNote(key) {
   const sudahSampling = batchLog && batchLog.jamSampling;
   const sudahQcOk = mixerQcApproved[key];
 
-  if (role === 'qc' || role === 'operator') {
+  if (role === 'operator') {
     if (mixerDiterimaLab[key]) return 'Campuran diterima lab';
     if (mixerInfoTurun[key]) return 'Campuran turun ke lab';
   }
@@ -977,17 +853,6 @@ function resetShift() {
 
 // ===== INIT =====
 document.addEventListener('DOMContentLoaded', () => {
-  const actionModalEl = document.getElementById('actionModal');
-  actionModalEl.addEventListener('hide.bs.modal', () => {
-    if (document.activeElement) document.activeElement.blur();
-    stopSpokenAlert();
-
-    if (!isProcessingNext && currentAlert) {
-      currentAlert = null;
-      setTimeout(() => processNextAlert(), 400);
-    }
-  });
-
   const lineKey = getLineParam();
   setLineTitle(lineKey);
   renderMixerGrid(lineKey);

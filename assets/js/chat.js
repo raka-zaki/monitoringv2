@@ -19,8 +19,6 @@ const chatMessagesCache = {};    // { A: [...], B: [...] }
 
 // ===== INIT =====
 function initChat(role, defaultLine) {
-  if (role === 'helper-qc') return;
-
   chatCurrentRole = role;
 
   if (role === 'operator') {
