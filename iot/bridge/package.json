@@ -1,0 +1,14 @@
+{
+  "name": "monitoring-iot-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "main": "bridge.js",
+  "scripts": {
+    "start": "node bridge.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "firebase-admin": "^12.6.0",
+    "mqtt": "^5.10.1"
+  }
+}

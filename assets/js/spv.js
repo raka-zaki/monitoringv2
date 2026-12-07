@@ -102,17 +102,14 @@ function subscribeAllMixers() {
 
       let noteText = '-';
       if (activeId) {
-        const batchLog = allBatchLogCache[activeId];
-        if (batchLog) {
-          const sudahTuang = batchLog.jamTuangMikro;
-          const sudahSampling = batchLog.jamSampling;
-          if (sudahTuang && sudahSampling) {
-            noteText = qcApproved ? 'Tuang ✓ · Sampling ✓ · QC ✓' : 'Tuang ✓ · Sampling ✓';
-          } else if (sudahTuang) {
-            noteText = 'Tuang ✓ · Nunggu Sampling';
-          } else if (sudahSampling) {
-            noteText = 'Sampling ✓';
-          }
+        const sudahTuang = data.jamTuangMikro;
+        const sudahSampling = data.jamSampling;
+        if (sudahTuang && sudahSampling) {
+          noteText = qcApproved ? 'Tuang ✓ · Sampling ✓ · QC ✓' : 'Tuang ✓ · Sampling ✓';
+        } else if (sudahTuang) {
+          noteText = 'Tuang ✓ · Nunggu Sampling';
+        } else if (sudahSampling) {
+          noteText = 'Sampling ✓';
         }
       }
       const noteEl = document.querySelector(`[data-mixer-note="${key}"]`);

@@ -172,7 +172,10 @@ const mixerNeedsResample = {};
 const mixerInfoTurun = {};
 const mixerDiterimaLab = {};
 const mixerLastKnownDiterimaLab = {};
-const batchLogCache = {};
+const mixerJamTuangMikro = {};
+const mixerJamSampling = {};
+const mixerJamQcOk = {};
+const mixerLastCompletedBatch = {};
 let shiftStartAt = null;
 
 // ===== SUARA =====
@@ -436,7 +439,6 @@ function handleBulkAction(actionType) {
 
 function validateBulkAction(key, mixerName, actionType) {
   const activeId = mixerActiveBatchLog[key];
-  const batchLog = activeId ? batchLogCache[activeId] : null;
   const isTuangMixer = TUANG_MIKRO_MIXERS.includes(mixerName);
 
   if (actionType === 'tuang-mikro') {
@@ -449,18 +451,18 @@ function validateBulkAction(key, mixerName, actionType) {
     const isResample = mixerNeedsResample[key] === true;
 
     if (isResample) {
-      if (!activeId || !batchLog) return { valid: false, reason: 'batch tidak ditemukan' };
+      if (!activeId) return { valid: false, reason: 'batch tidak ditemukan' };
       return { valid: true };
     }
 
     if (isTuangMixer && !activeId) return { valid: false, reason: 'belum tuang mikro' };
-    if (batchLog && batchLog.jamSampling) return { valid: false, reason: 'sudah sampling' };
+    if (mixerJamSampling[key]) return { valid: false, reason: 'sudah sampling' };
     return { valid: true };
   }
 
   if (actionType === 'campuran-turun') {
     if (!activeId) return { valid: false, reason: 'belum ada batch' };
-    if (!batchLog || !batchLog.jamSampling) return { valid: false, reason: 'belum sampling' };
+    if (!mixerJamSampling[key]) return { valid: false, reason: 'belum sampling' };
     if (mixerNeedsResample[key]) return { valid: false, reason: 'sampling ulang belum selesai' };
     if (mixerQcApproved[key]) return { valid: false, reason: 'sudah QC OK' };
     if (mixerDiterimaLab[key]) return { valid: false, reason: 'sudah diterima lab' };
@@ -470,9 +472,8 @@ function validateBulkAction(key, mixerName, actionType) {
 
   if (actionType === 'discharge') {
     if (!activeId) return { valid: false, reason: 'belum ada batch' };
-    if (!batchLog) return { valid: false, reason: 'batch tidak ditemukan' };
-    if (isTuangMixer && !batchLog.jamTuangMikro) return { valid: false, reason: 'belum tuang mikro' };
-    if (!batchLog.jamSampling) return { valid: false, reason: 'belum sampling' };
+    if (isTuangMixer && !mixerJamTuangMikro[key]) return { valid: false, reason: 'belum tuang mikro' };
+    if (!mixerJamSampling[key]) return { valid: false, reason: 'belum sampling' };
     if (!mixerQcApproved[key]) return { valid: false, reason: 'bubuk belum OK dari lab' };
     return { valid: true };
   }
@@ -487,6 +488,7 @@ function executeBulkAction(actionType, validItems) {
   const shift = getShift() || '-';
 
   if (actionType === 'tuang-mikro') {
+    const lampSeq = Date.now();
     const promises = validItems.map(({ key, lineKey, mixerName }) => {
       const currentBatch = mixerBatchNumber[key] || 1;
       const newBatchRef = db.collection('batchLog').doc();
@@ -509,6 +511,10 @@ function executeBulkAction(actionType, validItems) {
         needsResample: false,
         infoTurunRequested: false,
         diterimaLab: false,
+        jamTuangMikro: jam,
+        jamSampling: null,
+        jamQcOk: null,
+        lampSignal: { type: 'tuang-mikro', seq: lampSeq },
       }, { merge: true }));
     });
 
@@ -525,6 +531,7 @@ function executeBulkAction(actionType, validItems) {
   }
 
   if (actionType === 'sampling') {
+    const lampSeq = Date.now();
     const promises = validItems.map(({ key, lineKey, mixerName }) => {
       const activeId = mixerActiveBatchLog[key];
       const isResample = mixerNeedsResample[key] === true;
@@ -537,6 +544,7 @@ function executeBulkAction(actionType, validItems) {
           needsResample: false,
           infoTurunRequested: false,
           diterimaLab: false,
+          lampSignal: { type: 'sampling', seq: lampSeq },
         }, { merge: true }));
       }
 
@@ -545,6 +553,8 @@ function executeBulkAction(actionType, validItems) {
           jamSampling: jam,
         }).then(() => mixerDocRef(key).set({
           status: 'idle',
+          jamSampling: jam,
+          lampSignal: { type: 'sampling', seq: lampSeq },
         }, { merge: true }));
       }
 
@@ -569,6 +579,10 @@ function executeBulkAction(actionType, validItems) {
         needsResample: false,
         infoTurunRequested: false,
         diterimaLab: false,
+        jamTuangMikro: null,
+        jamSampling: jam,
+        jamQcOk: null,
+        lampSignal: { type: 'sampling', seq: lampSeq },
       }, { merge: true }));
     });
 
@@ -607,9 +621,15 @@ function executeBulkAction(actionType, validItems) {
   if (actionType === 'discharge') {
     const promises = validItems.map(({ key }) => {
       const activeId = mixerActiveBatchLog[key];
-      const batchLog = batchLogCache[activeId];
-      if (!batchLog) return Promise.resolve();
-      const newBatchNumber = (batchLog.batchNumber || 0) + 1;
+      if (!activeId) return Promise.resolve();
+      const currentBatchNumber = mixerBatchNumber[key] || 1;
+      const lastCompleted = {
+        batchNumber: currentBatchNumber,
+        jamTuangMikro: mixerJamTuangMikro[key] || null,
+        jamSampling: mixerJamSampling[key] || null,
+        jamQcOk: mixerJamQcOk[key] || null,
+        jamDiscard: jam,
+      };
 
       return db.collection('batchLog').doc(activeId).update({
         jamDiscard: jam,
@@ -617,13 +637,17 @@ function executeBulkAction(actionType, validItems) {
       }).then(() => {
         return mixerDocRef(key).set({
           status: 'idle',
-          batchNumberToday: newBatchNumber,
+          batchNumberToday: currentBatchNumber + 1,
           alertType: firebase.firestore.FieldValue.delete(),
           activeBatchLogId: firebase.firestore.FieldValue.delete(),
           qcApproved: false,
           needsResample: false,
           infoTurunRequested: false,
           diterimaLab: false,
+          jamTuangMikro: null,
+          jamSampling: null,
+          jamQcOk: null,
+          lastCompletedBatch: lastCompleted,
         }, { merge: true });
       });
     });
@@ -658,6 +682,10 @@ function subscribeToLine(lineKey) {
       mixerNeedsResample[key] = data.needsResample || false;
       mixerInfoTurun[key] = data.infoTurunRequested || false;
       mixerDiterimaLab[key] = data.diterimaLab || false;
+      mixerJamTuangMikro[key] = data.jamTuangMikro || null;
+      mixerJamSampling[key] = data.jamSampling || null;
+      mixerJamQcOk[key] = data.jamQcOk || null;
+      mixerLastCompletedBatch[key] = data.lastCompletedBatch || null;
 
       const valueEl = document.querySelector(`[data-mixer="${key}"]`);
       if (valueEl) valueEl.textContent = mixerBatchNumber[key] || 1;
@@ -666,6 +694,7 @@ function subscribeToLine(lineKey) {
       refreshMixerBadge(key);
     });
 
+    renderBatchLogRows();
     updateActionButtonsState();
 
     snapshot.docChanges().forEach((change) => {
@@ -687,15 +716,14 @@ function subscribeToLine(lineKey) {
 // ===== NOTE & BADGE =====
 function getMixerNote(key) {
   const activeId = mixerActiveBatchLog[key];
-  const batchLog = activeId ? batchLogCache[activeId] : null;
   const role = getRole();
   const mixerName = key.split('-').slice(1).join('-');
   const isTuangMixer = TUANG_MIKRO_MIXERS.includes(mixerName);
 
   if (!activeId) return '-';
 
-  const sudahTuang = batchLog && batchLog.jamTuangMikro;
-  const sudahSampling = batchLog && batchLog.jamSampling;
+  const sudahTuang = mixerJamTuangMikro[key];
+  const sudahSampling = mixerJamSampling[key];
   const sudahQcOk = mixerQcApproved[key];
 
   if (role === 'operator') {
@@ -754,20 +782,15 @@ function renderBatchLogRows() {
   const html = [];
 
   mixerOrder.forEach((mixerName) => {
-    const mixerBatches = Object.values(batchLogCache)
-      .filter((r) => r.mixerName === mixerName)
-      .filter((r) => !!r.jamDiscard)
-      .filter((r) => !shiftStartAt || r.createdAt >= shiftStartAt)
-      .sort((a, b) => b.createdAt - a.createdAt);
-
-    const r = mixerBatches[0];
+    const key = `${lineKey}-${mixerName}`;
+    const r = mixerLastCompletedBatch[key];
 
     if (!r) return;
 
     html.push(`
       <tr>
         <td>${r.batchNumber}</td>
-        <td>${r.mixerName}</td>
+        <td>${mixerName}</td>
         <td>${r.jamTuangMikro || '-'}</td>
         <td>${r.jamSampling || '-'}</td>
         <td>${r.jamQcOk || '-'}</td>
@@ -782,29 +805,6 @@ function renderBatchLogRows() {
   }
 
   tbody.innerHTML = html.join('');
-}
-
-function subscribeBatchLog(lineKey) {
-  db.collection('batchLog').where('line', '==', lineKey).onSnapshot((snapshot) => {
-    snapshot.docChanges().forEach((change) => {
-      if (change.type === 'removed') {
-        delete batchLogCache[change.doc.id];
-        return;
-      }
-      const data = change.doc.data();
-      batchLogCache[change.doc.id] = {
-        ...data,
-        createdAt: data.createdAt ? data.createdAt.toDate() : new Date(),
-      };
-    });
-    renderBatchLogRows();
-
-    LINES[lineKey].mixers.forEach((mixerName) => {
-      refreshMixerNote(`${lineKey}-${mixerName}`);
-    });
-
-    updateActionButtonsState();
-  }, (err) => console.error('Gagal dengerin batchLog:', err));
 }
 
 function subscribeLineMeta(lineKey) {
@@ -841,6 +841,10 @@ function resetShift() {
       needsResample: false,
       infoTurunRequested: false,
       diterimaLab: false,
+      jamTuangMikro: firebase.firestore.FieldValue.delete(),
+      jamSampling: firebase.firestore.FieldValue.delete(),
+      jamQcOk: firebase.firestore.FieldValue.delete(),
+      lastCompletedBatch: firebase.firestore.FieldValue.delete(),
     }, { merge: true });
   });
 
@@ -859,7 +863,6 @@ document.addEventListener('DOMContentLoaded', () => {
   startClock();
   showRoleOverlayIfNeeded();
   subscribeToLine(lineKey);
-  subscribeBatchLog(lineKey);
   subscribeLineMeta(lineKey);
 
   // Chat cuma buat operator
