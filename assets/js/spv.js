@@ -5,6 +5,7 @@ const LINES = {
 
 const MIXER_LABEL_OVERRIDE = { 'A-MF': 'Moccafrio' };
 const SPV_PIN = '1234';
+const IS_EMBED = new URLSearchParams(location.search).get('embed') === '1';
 
 const allBatchLogCache = {};
 let realtimeUnsubscribe = null;
@@ -27,6 +28,10 @@ function checkPin() {
 }
 
 function lockAgain() {
+  if (IS_EMBED) {
+    window.parent.postMessage('closeOverview', '*');
+    return;
+  }
   localStorage.removeItem('spvUnlocked');
   location.reload();
 }
@@ -557,5 +562,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('pinOverlay').classList.add('d-none');
     document.getElementById('spvContent').classList.remove('d-none');
     initSpvPage();
+  }
+
+  if (IS_EMBED) {
+    document.querySelectorAll('.back-link, #pinOverlay .btn-danger').forEach((el) => {
+      el.classList.add('d-none');
+    });
   }
 });

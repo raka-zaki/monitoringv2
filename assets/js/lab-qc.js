@@ -453,11 +453,40 @@ function subscribeAllMixers() {
   }, (err) => console.error('Gagal dengerin mixers:', err));
 }
 
+function openOverview() {
+  const frame = document.getElementById('overviewFrame');
+  if (!frame) return;
+  frame.dataset.wasUnlocked = localStorage.getItem('spvUnlocked') === 'true' ? '1' : '0';
+  localStorage.setItem('spvUnlocked', 'true');
+  frame.src = 'spv.html?embed=1';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('overviewModal')).show();
+}
+
+function closeOverview() {
+  const frame = document.getElementById('overviewFrame');
+  if (!frame) return;
+  frame.src = 'about:blank';
+  if (frame.dataset.wasUnlocked !== '1') {
+    localStorage.removeItem('spvUnlocked');
+  }
+}
+
 function initLabQcPage() {
   renderAllMixerGrid();
   renderActionButtons();
   startClock();
   subscribeAllMixers();
+
+  const overviewModal = document.getElementById('overviewModal');
+  if (overviewModal) {
+    overviewModal.addEventListener('hidden.bs.modal', closeOverview);
+  }
+
+  window.addEventListener('message', (e) => {
+    if (e.data === 'closeOverview') {
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('overviewModal')).hide();
+    }
+  });
 
   initChat('lab-qc');
 }
