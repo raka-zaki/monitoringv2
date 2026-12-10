@@ -32,35 +32,22 @@ function getRole() {
   return role;
 }
 
-function setRole(role) {
-  if (role === 'operator') {
-    document.getElementById('roleOverlay').classList.add('d-none');
-    document.getElementById('operatorPinOverlay').classList.remove('d-none');
-    document.getElementById('operatorPinInput').value = '';
-    document.getElementById('operatorPinError').classList.add('d-none');
-    return;
-  }
-  localStorage.setItem('deviceRole', role);
-  document.getElementById('roleOverlay').classList.add('d-none');
-  applyRoleUI();
-  showShiftOverlayIfNeeded();
-}
-
 function changeRole() {
   localStorage.removeItem('deviceRole');
   showRoleOverlayIfNeeded();
 }
 
 function showRoleOverlayIfNeeded() {
-  const overlay = document.getElementById('roleOverlay');
   const operatorPin = document.getElementById('operatorPinOverlay');
 
   if (!getRole()) {
-    overlay.classList.remove('d-none');
-    if (operatorPin) operatorPin.classList.add('d-none');
-  } else {
-    overlay.classList.add('d-none');
-    if (operatorPin) operatorPin.classList.add('d-none');
+    if (operatorPin) {
+      operatorPin.classList.remove('d-none');
+      document.getElementById('operatorPinInput').value = '';
+      document.getElementById('operatorPinError').classList.add('d-none');
+    }
+  } else if (operatorPin) {
+    operatorPin.classList.add('d-none');
   }
   applyRoleUI();
   showShiftOverlayIfNeeded();
@@ -120,10 +107,7 @@ function checkOperatorPin() {
 }
 
 function cancelOperatorPin() {
-  document.getElementById('operatorPinOverlay').classList.add('d-none');
-  document.getElementById('operatorPinInput').value = '';
-  document.getElementById('operatorPinError').classList.add('d-none');
-  document.getElementById('roleOverlay').classList.remove('d-none');
+  window.location.href = '../index.html';
 }
 
 // ===== shift =====
@@ -783,7 +767,17 @@ function renderBatchLogRows() {
 
   mixerOrder.forEach((mixerName) => {
     const key = `${lineKey}-${mixerName}`;
-    const r = mixerLastCompletedBatch[key];
+    const activeId = mixerActiveBatchLog[key];
+
+    const r = activeId
+      ? {
+          batchNumber: mixerBatchNumber[key] || 1,
+          jamTuangMikro: mixerJamTuangMikro[key] || null,
+          jamSampling: mixerJamSampling[key] || null,
+          jamQcOk: mixerJamQcOk[key] || null,
+          jamDiscard: null,
+        }
+      : mixerLastCompletedBatch[key];
 
     if (!r) return;
 

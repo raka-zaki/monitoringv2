@@ -10,24 +10,13 @@
 </head>
 <body>
 
-<!-- Overlay pilih role -->
-<div id="roleOverlay" class="role-overlay d-none">
-  <div class="role-box">
-    <h2 class="role-title">Pilih Role</h2>
-    <p class="role-subtitle">Pilih peran Anda di sistem ini.</p>
-    <div class="d-flex flex-column gap-2 mt-3">
-      <button type="button" class="btn-role" onclick="setRole('operator')">Operator Mixing</button>
-    </div>
-  </div>
-</div>
-
 <div id="operatorPinOverlay" class="role-overlay d-none">
   <div class="role-box">
     <h2 class="role-title">Masukin Sandi</h2>
     <p class="role-subtitle mb-3">Sandi dibutuhkan untuk role Operator.</p>
     <input type="password" id="operatorPinInput" class="form-control form-control-sm field-dark mb-2" placeholder="Sandi" inputmode="numeric">
     <button type="button" class="btn-role w-100" onclick="checkOperatorPin()">Masuk</button>
-    <button type="button" class="btn-role w-100 mt-2" onclick="cancelOperatorPin()">Batal</button>
+    <button type="button" class="btn-role w-100 mt-2" onclick="cancelOperatorPin()">Kembali</button>
     <p id="operatorPinError" class="form-error mt-2 d-none">Sandi salah, coba lagi.</p>
   </div>
 </div>
